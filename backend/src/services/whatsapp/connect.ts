@@ -2,6 +2,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from 'baileys';
 import type { Boom } from '@hapi/boom';
 import { logger } from '../../logger.js';
@@ -16,6 +17,25 @@ import { markIntentionalDisconnect, notifyConnected, notifyDisconnected } from '
 import { nextBadSessionDelay, recordConnectionOpen, resetBadSessionRetries } from './badSessionRetry.js';
 
 const connecting = new Set<string>();
+
+type WaVersion = [number, number, number];
+
+/**
+ * WhatsApp rejects outdated client versions with 405. Baileys' own version file lags behind
+ * (it returned the stale 1043857760 while web.whatsapp.com was already on 1056670190), so ask
+ * WhatsApp Web directly and only fall back to Baileys' file / bundled default if that fails.
+ */
+async function resolveWaVersion(): Promise<WaVersion | undefined> {
+  try {
+    const res = await fetchLatestWaWebVersion();
+    if (res.isLatest) return res.version as WaVersion;
+    logger.warn({ error: (res as { error?: unknown }).error }, '[whatsapp] could not read WA Web version, falling back');
+  } catch (err) {
+    logger.warn({ err }, '[whatsapp] WA Web version fetch failed, falling back');
+  }
+  const fallback = await fetchLatestBaileysVersion().catch(() => undefined);
+  return fallback?.version as WaVersion | undefined;
+}
 
 /**
  * Open a Baileys socket for the tenant. Concurrent calls (auto-reconnect + dashboard click)
@@ -43,7 +63,7 @@ async function connectTenantInner(tenantId: string): Promise<void> {
   }
 
   const { state, saveCreds, release } = await makeDbAuthState(tenantId);
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined as unknown as [number, number, number] }));
+  const version = await resolveWaVersion();
 
   const sock = makeWASocket({
     auth: state,
