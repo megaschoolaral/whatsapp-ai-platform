@@ -4,6 +4,15 @@ import { getSession } from '../whatsapp/manager.js';
 import { sendHumanLikeText } from '../whatsapp/outbound.js';
 import { appendMessage } from '../conversations/store.js';
 import { emitToTenant } from '../realtime/socketRooms.js';
+import { appointmentInstant } from '../reminders/time.js';
+
+/** A client counts as booked until this long after the appointment: no "you didn't book" right after a visit. */
+const BOOKED_GRACE_MS = 24 * 3_600_000;
+
+async function hasBooked(tenantId: string, conversationId: string, timezone: string): Promise<boolean> {
+  const bookings = await prisma.booking.findMany({ where: { tenantId, conversationId } });
+  return bookings.some((b) => appointmentInstant(b.date, b.time, timezone).getTime() > Date.now() - BOOKED_GRACE_MS);
+}
 
 export async function sendFollowup(
   tenantId: string,
@@ -16,8 +25,9 @@ export async function sendFollowup(
     return; // conversation moved on, nothing to do
   }
 
-  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { status: true } });
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { status: true, timezone: true } });
   if (tenant?.status !== 'active') return; // suspended / not set up — don't message customers
+  if (await hasBooked(tenantId, conversationId, tenant.timezone ?? 'Asia/Almaty')) return;
 
   const settings = await prisma.tenantFollowupSettings.findUnique({ where: { tenantId } });
   if (!settings || !settings.enabled) return;

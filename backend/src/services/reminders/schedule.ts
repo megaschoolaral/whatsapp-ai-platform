@@ -6,7 +6,8 @@ import { appointmentInstant, reminderDelays } from './time.js';
 
 /**
  * Saves the booking the AI just made and queues its reminders (10 h and 1 h before).
- * Does nothing when the tenant has reminders off, the chat is not this tenant's, or no stage is still in the future.
+ * The booking is always saved (follow-ups must know the client has booked); jobs are queued only when the tenant
+ * has reminders on and the stage is still in the future. Does nothing when the chat is not this tenant's.
  */
 export async function scheduleBookingReminders(args: {
   tenantId: string;
@@ -18,19 +19,17 @@ export async function scheduleBookingReminders(args: {
   lang: Lang;
 }): Promise<void> {
   const { tenantId, conversationId, date, time, name, phone, lang } = args;
-  const settings = await getSheetsSettings(tenantId);
-  if (!settings.remindersEnabled) return;
-
-  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } });
-  const delays = reminderDelays(appointmentInstant(date, time, tenant?.timezone ?? 'Asia/Almaty'), new Date());
-  if (!delays.length) return;
-
   const conversation = await prisma.conversation.findFirst({ where: { id: conversationId, tenantId } });
   if (!conversation) return;
 
   const booking = await prisma.booking.create({
     data: { tenantId, conversationId, jid: conversation.contactIdentifier, date, time, name, phone, lang },
   });
+
+  const settings = await getSheetsSettings(tenantId);
+  if (!settings.remindersEnabled) return;
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } });
+  const delays = reminderDelays(appointmentInstant(date, time, tenant?.timezone ?? 'Asia/Almaty'), new Date());
   for (const { stage, delayMs } of delays) {
     await reminderQueue.add(
       reminderJobName,

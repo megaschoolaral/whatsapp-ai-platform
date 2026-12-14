@@ -72,16 +72,16 @@ describe('scheduleBookingReminders', () => {
     expect(mocks.add.mock.calls[0]![1].stage).toBe('1h');
   });
 
-  it('creates nothing for an appointment under an hour away', async () => {
+  it('still saves the booking but queues nothing for an appointment under an hour away', async () => {
     await scheduleBookingReminders({ ...args, ...at(0.5) });
-    expect(mocks.createBooking).not.toHaveBeenCalled();
+    expect(mocks.createBooking).toHaveBeenCalledTimes(1);
     expect(mocks.add).not.toHaveBeenCalled();
   });
 
-  it('creates nothing when reminders are switched off', async () => {
+  it('still saves the booking but queues nothing when reminders are switched off', async () => {
     mocks.getSheetsSettings.mockResolvedValue({ remindersEnabled: false });
     await scheduleBookingReminders({ ...args, ...at(20) });
-    expect(mocks.createBooking).not.toHaveBeenCalled();
+    expect(mocks.createBooking).toHaveBeenCalledTimes(1);
     expect(mocks.add).not.toHaveBeenCalled();
   });
 
