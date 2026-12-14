@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { aiPersonaSchema, personaError } from '../../config/persona.js';
 import { prisma } from '../../prisma.js';
 import { requireAuth, requireRole } from '../../auth/middleware.js';
 import { hashPassword } from '../../auth/password.js';
@@ -116,12 +117,12 @@ const patchSchema = z.object({
   contactEmail: z.string().email().nullable().optional(),
   industry: z.string().nullable().optional(),
   timezone: timezoneSchema.optional(),
-  aiPersona: z.string().max(20000).optional(),
+  aiPersona: aiPersonaSchema.optional(),
 });
 adminTenantsRouter.patch('/:tenantId', async (req, res) => {
   const parsed = patchSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input' });
+    res.status(400).json({ error: personaError(parsed.error) });
     return;
   }
   const t = await prisma.tenant.update({ where: { id: req.params.tenantId }, data: parsed.data });

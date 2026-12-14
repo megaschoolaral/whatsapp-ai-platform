@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
+import { aiPersonaSchema, personaError } from '../../config/persona.js';
 import { prisma } from '../../prisma.js';
 import { requireAuth, tenantIsolation } from '../../auth/middleware.js';
 import { encrypt, decrypt, maskKey } from '../../crypto/aesGcm.js';
@@ -19,9 +20,9 @@ tenantSettingsRouter.get('/persona', async (req, res) => {
   res.json({ aiPersona: t?.aiPersona ?? '' });
 });
 tenantSettingsRouter.put('/persona', async (req, res) => {
-  const parsed = z.object({ aiPersona: z.string().max(20000) }).safeParse(req.body);
+  const parsed = z.object({ aiPersona: aiPersonaSchema }).safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input' });
+    res.status(400).json({ error: personaError(parsed.error) });
     return;
   }
   const t = await prisma.tenant.update({

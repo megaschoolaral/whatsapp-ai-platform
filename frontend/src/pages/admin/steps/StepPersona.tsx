@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { apiRequest } from '@/lib/api';
+import { PersonaCounter } from '@/components/PersonaCounter';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
@@ -52,6 +53,7 @@ export function StepPersona({ tenantId, onSaved }: { tenantId: string; onSaved: 
           onChange={(e) => setPersona(e.target.value)}
           placeholder="Ты — менеджер кафе X. Отвечай дружелюбно..."
         />
+        <PersonaCounter value={persona} />
       </div>
       <div className="flex gap-2">
         <Button onClick={save} disabled={loading}>

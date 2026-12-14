@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ModelSelector } from '@/components/ModelSelector';
+import { PersonaCounter } from '@/components/PersonaCounter';
 
 // PERSONA
 export function PersonaPage() {
@@ -37,6 +38,7 @@ export function PersonaPage() {
       </CardHeader>
       <CardContent className="space-y-3">
         <Textarea rows={14} value={persona} onChange={(e) => setPersona(e.target.value)} />
+        <PersonaCounter value={persona} />
         <Button onClick={save} disabled={loading}>
           Сохранить
         </Button>

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { generateText } from 'ai';
+import { aiPersonaSchema, personaError } from '../../config/persona.js';
 import { prisma } from '../../prisma.js';
 import { requireAuth, requireRole } from '../../auth/middleware.js';
 import { loadTenantContext } from '../../services/tenantContext.js';
@@ -10,9 +11,9 @@ export const adminTenantPersonaRouter = Router({ mergeParams: true });
 adminTenantPersonaRouter.use(requireAuth, requireRole('super_admin'));
 
 adminTenantPersonaRouter.put('/', async (req, res) => {
-  const parsed = z.object({ aiPersona: z.string().max(20000) }).safeParse(req.body);
+  const parsed = z.object({ aiPersona: aiPersonaSchema }).safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input' });
+    res.status(400).json({ error: personaError(parsed.error) });
     return;
   }
   const t = await prisma.tenant.update({
