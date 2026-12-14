@@ -14,7 +14,12 @@ import { handleIncomingMessage, handleOutgoingFromPhone } from './inbound.js';
 import { handlePresenceUpdate } from './presence.js';
 import { upsertSavedContacts } from './savedContacts.js';
 import { markIntentionalDisconnect, notifyConnected, notifyDisconnected } from '../alerts/whatsappAlerts.js';
-import { nextBadSessionDelay, recordConnectionOpen, resetBadSessionRetries } from './badSessionRetry.js';
+import {
+  nextBadSessionDelay,
+  recordConnectionOpen,
+  resetBadSessionRetries,
+  scheduleBadSessionRetry,
+} from './badSessionRetry.js';
 
 const connecting = new Set<string>();
 
@@ -140,21 +145,20 @@ async function connectTenantInner(tenantId: string): Promise<void> {
       updateSession(tenantId, { status: 'closed' });
       emitToTenant(tenantId, 'whatsapp:status', { tenantId, status: 'disconnected', reason: String(reason) });
       // 500 is Baileys' fallback code for unclassified stream errors; the creds are usually fine,
-      // so reconnect with backoff a few times before demanding a manual QR scan.
-      const badSessionDelay = reason === DisconnectReason.badSession ? nextBadSessionDelay(tenantId) : null;
-      notifyDisconnected(tenantId, reason, badSessionDelay !== null);
-      if (badSessionDelay !== null) {
+      // so reconnect with backoff, then keep trying slowly until it comes back.
+      notifyDisconnected(tenantId, reason);
+      if (reason === DisconnectReason.badSession) {
+        const retryInMs = nextBadSessionDelay(tenantId);
         removeSession(tenantId);
-        logger.warn({ tenantId, retryInMs: badSessionDelay }, '[whatsapp] badSession (500) — retrying with existing creds');
-        setTimeout(() => {
+        logger.warn({ tenantId, retryInMs }, '[whatsapp] badSession (500) — retrying with existing creds');
+        scheduleBadSessionRetry(tenantId, retryInMs, () => {
           connectTenant(tenantId).catch((err) => logger.error({ err }, '[whatsapp] badSession reconnect failed'));
-        }, badSessionDelay);
+        });
         return;
       }
 
       switch (reason) {
         case DisconnectReason.loggedOut:
-        case DisconnectReason.badSession:
         case DisconnectReason.multideviceMismatch:
           // Do not auto-reconnect — manual re-auth required
           removeSession(tenantId);
@@ -220,10 +224,10 @@ async function connectTenantInner(tenantId: string): Promise<void> {
 }
 
 export async function disconnectTenant(tenantId: string): Promise<void> {
+  resetBadSessionRetries(tenantId); // also cancels a pending retry, when there is no live socket
   const entry = getSession(tenantId);
   if (entry) {
     markIntentionalDisconnect(tenantId); // the logout's own `close` event must not page the operator
-    resetBadSessionRetries(tenantId);
     try {
       await entry.sock.logout();
     } catch {

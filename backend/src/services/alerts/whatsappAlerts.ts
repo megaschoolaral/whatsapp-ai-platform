@@ -12,7 +12,6 @@ const INTENTIONAL_TTL_MS = 60 * 1000;
 /** Reasons where the bot does NOT reconnect by itself: a human has to scan the QR again. */
 const HARD_REASONS = new Set<number>([
   DisconnectReason.loggedOut,
-  DisconnectReason.badSession,
   DisconnectReason.multideviceMismatch,
   DisconnectReason.connectionReplaced,
 ]);
@@ -75,7 +74,10 @@ async function sendDisconnectAlert(tenantId: string, reason: number | undefined,
   const phone = tenant.whatsappSession?.phoneNumber ? ` (${tenant.whatsappSession.phoneNumber})` : '';
   const action = hard
     ? 'Бот сам не переподключится — нужно заново отсканировать QR в кабинете тенанта.'
-    : 'Бот пытается переподключиться, но за 3 минуты связь не вернулась.';
+    : 'Бот пытается переподключиться, но за 3 минуты связь не вернулась.' +
+      (reason === DisconnectReason.badSession
+        ? ' Если связь так и не вернётся, отсканируйте QR в кабинете тенанта.'
+        : '');
   const sent = await sendAdminAlert(
     `⚠️ WhatsApp отключён\nТенант: ${tenant.name}${phone}\nПричина: ${describeReason(reason)}\n${action}`,
   );
@@ -83,17 +85,13 @@ async function sendDisconnectAlert(tenantId: string, reason: number | undefined,
   if (!sent) await redis.del(alertedKey(tenantId)).catch(() => undefined);
 }
 
-/**
- * Entry point from the Baileys `connection === 'close'` handler. Never throws.
- * `recovering`: the bot is already retrying on its own (e.g. a 500 within the retry budget),
- * so even a normally "hard" reason is treated as soft and only alerts if the outage persists.
- */
-export function notifyDisconnected(tenantId: string, reason: number | undefined, recovering = false): void {
+/** Entry point from the Baileys `connection === 'close'` handler. Never throws. */
+export function notifyDisconnected(tenantId: string, reason: number | undefined): void {
   if (intentional.has(tenantId)) return;
   clearTimeout(pending.get(tenantId));
   pending.delete(tenantId);
 
-  const hard = !recovering && isHardReason(reason);
+  const hard = isHardReason(reason);
   const run = () => {
     pending.delete(tenantId);
     sendDisconnectAlert(tenantId, reason, hard).catch((err) =>
