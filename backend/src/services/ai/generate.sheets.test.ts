@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   readSlots: vi.fn(),
   batchUpdate: vi.fn(),
   schedule: vi.fn(),
+  findOwnBooking: vi.fn(),
 }));
+
+vi.mock('../sheets/ownBooking.js', () => ({ findOwnBooking: mocks.findOwnBooking }));
 
 vi.mock('../reminders/schedule.js', () => ({ scheduleBookingReminders: mocks.schedule }));
 
@@ -43,6 +46,7 @@ beforeEach(() => {
   mocks.readSlots.mockResolvedValue([slot('23:30', 5)]);
   mocks.batchUpdate.mockResolvedValue({});
   mocks.generateText.mockResolvedValue({ text: 'ok', usage });
+  mocks.findOwnBooking.mockResolvedValue(null);
 });
 
 describe('generateReply sheets', () => {
@@ -180,5 +184,29 @@ describe('generateReply sheets', () => {
     const res = await generateReply(args);
     expect(res.sheetsBooked).toBe(true);
     expect(res.text).toContain('23:30');
+  });
+
+  it('tells the model which time this client already holds, so it is not reported as busy', async () => {
+    mocks.findOwnBooking.mockResolvedValue({ date: tomorrow, time: '14:00' });
+    await generateReply(args);
+    const system = mocks.generateText.mock.calls[0]![0].messages[0].content;
+    expect(mocks.findOwnBooking).toHaveBeenCalledWith('t1', 'c1', 'Asia/Almaty');
+    expect(system).toContain(`ALREADY BOOKED on ${tomorrow} at 14:00`);
+  });
+
+  it('says nothing about an own booking when there is none', async () => {
+    await generateReply(args);
+    expect(mocks.generateText.mock.calls[0]![0].messages[0].content).not.toContain('ALREADY BOOKED on');
+  });
+
+  it('keeps the answer to the client\'s other question next to our confirmation', async () => {
+    model('google');
+    mocks.generateText.mockImplementation(async (a: Tools) => {
+      await a.tools.book_slot.execute({ ...book, answer: 'Адрес: Толе би, 192' }, { toolCallId: '1', messages: [] });
+      return { text: '', usage };
+    });
+    const res = await generateReply(args);
+    expect(res.text).toContain('23:30');
+    expect(res.text).toContain('\n\nАдрес: Толе би, 192');
   });
 });

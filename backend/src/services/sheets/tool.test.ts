@@ -80,6 +80,34 @@ describe('bookSlot', () => {
   });
 });
 
+describe('asking again for the slot the client already holds', () => {
+  const held = () => {
+    mocks.readSlots.mockResolvedValue([slot({ free: false })]);
+    const values: string[][] = Array.from({ length: 7 }, () => []);
+    values[6] = ['23:30', 'Асель', '87074304061', '', 'AI', 'WhatsApp'];
+    mocks.getValues.mockResolvedValue({ data: { values } });
+  };
+
+  it('is confirmed instead of being reported as busy, and writes nothing', async () => {
+    held();
+    expect(await bookSlot(args)).toEqual({ status: 'booked', already: true });
+    expect(mocks.batchUpdate).not.toHaveBeenCalled();
+    expect(mocks.batchClear).not.toHaveBeenCalled();
+  });
+
+  it('does not queue the reminders a second time', async () => {
+    held();
+    const { tool } = buildSheetsTool({ tenantId: 't1', conversationId: 'c1' });
+    await tool.execute!({ date: D, time: T, name: 'Асель', phone: '+7 707 430 4061' }, execOpts);
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it("stays busy when the row holds another client's phone", async () => {
+    held();
+    expect(await bookSlot({ ...args, phone: '87011112233' })).toEqual({ status: 'taken' });
+  });
+});
+
 describe('one booking per client', () => {
   // sheet rows are 1-based: values[row - 1]
   const sheet = (rows: Record<number, string[]>) => {

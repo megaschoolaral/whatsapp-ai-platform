@@ -6,6 +6,7 @@ import { redis } from '../../redis.js';
 import { getSheetsClient } from './client.js';
 import { invalidateSlots, readSlots } from './read.js';
 import { scheduleBookingReminders } from '../reminders/schedule.js';
+import { lastDigits } from './sameClient.js';
 import { upcomingFreeSlots } from './schedule.js';
 import { getSheetsSettings } from './settings.js';
 import type { Lang } from './language.js';
@@ -57,7 +58,7 @@ export async function bookSlot(args: {
   name: string;
   phone: string;
   comment?: string;
-}): Promise<{ status: BookStatus }> {
+}): Promise<{ status: BookStatus; already?: boolean }> {
   const { tenantId, date, time, name, phone, comment } = args;
   // A row without name and phone still counts as free, so an empty booking would be reported but never held.
   if (!detailsLookReal(name, phone)) return { status: 'missing_details' };
@@ -76,7 +77,7 @@ async function writeBooking(args: {
   name: string;
   phone: string;
   comment?: string;
-}): Promise<{ status: BookStatus }> {
+}): Promise<{ status: BookStatus; already?: boolean }> {
   const { tenantId, date, time, name, phone, comment } = args;
   {
     const settings = await getSheetsSettings(tenantId);
@@ -93,11 +94,16 @@ async function writeBooking(args: {
       settings.daysAhead,
     );
     if (!open.some((s) => s.date === date && s.time === time)) return { status: 'not_found' };
-    if (!slot.free) return { status: 'taken' };
-
     const client = getSheetsClient();
     if (!client || !settings.spreadsheetId || !settings.sheetName) return { status: 'error' };
     const sheet = settings.sheetName;
+    if (!slot.free) {
+      // Held by this same client (the AI wrote it): confirm it instead of telling them their own time is busy.
+      const rows = await readRows(client, settings.spreadsheetId, sheet).catch((): string[][] => []);
+      const cells = rows[slot.row - 1] ?? [];
+      const own = lastDigits(cells[2]) === lastDigits(phone) && String(cells[4] ?? '').trim() === BOOKED_BY;
+      return own ? { status: 'booked', already: true } : { status: 'taken' };
+    }
     const data = [
       { range: `${sheet}!B${slot.row}:C${slot.row}`, values: [[name, phone]] },
       ...(comment?.trim() ? [{ range: `${sheet}!D${slot.row}`, values: [[comment.trim()]] }] : []),
@@ -123,7 +129,18 @@ async function writeBooking(args: {
   }
 }
 
-const lastDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').slice(-10);
+async function readRows(
+  client: NonNullable<ReturnType<typeof getSheetsClient>>,
+  spreadsheetId: string,
+  sheet: string,
+): Promise<string[][]> {
+  const res = await client.spreadsheets.values.get({
+    spreadsheetId,
+    range: `${sheet}!A:H`,
+    valueRenderOption: 'FORMATTED_VALUE',
+  });
+  return (res.data.values ?? []) as string[][];
+}
 
 /**
  * One client, one booking: after the new row is written, the same client's earlier bookings made by the AI
@@ -142,12 +159,7 @@ async function releaseEarlierBookings(a: {
 }): Promise<void> {
   try {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: a.timezone }).format(new Date());
-    const res = await a.client.spreadsheets.values.get({
-      spreadsheetId: a.spreadsheetId,
-      range: `${a.sheet}!A:H`,
-      valueRenderOption: 'FORMATTED_VALUE',
-    });
-    const values = (res.data.values ?? []) as string[][];
+    const values = await readRows(a.client, a.spreadsheetId, a.sheet);
     const want = lastDigits(a.phone);
     const rows = a.slots
       .filter((s) => !s.free && s.row !== a.keepRow && s.date >= today)
@@ -174,6 +186,8 @@ export function buildSheetsTool(ctx: { tenantId: string; conversationId?: string
     failed: false,
     booked: false,
     lastBooking: null as { date: string; time: string } | null,
+    /** The model's answer to whatever else the client asked in the booking turn. */
+    extraAnswer: '',
   };
   // The SDK runs the tool calls of one step in parallel; book one at a time so the re-check sees the previous write.
   let chain: Promise<unknown> = Promise.resolve();
@@ -186,6 +200,12 @@ export function buildSheetsTool(ctx: { tenantId: string; conversationId?: string
       name: z.string().describe("Client's full name"),
       phone: z.string().describe("Client's phone number"),
       comment: z.string().optional().describe('Short note from the client, only if they gave one'),
+      answer: z
+        .string()
+        .optional()
+        .describe(
+          "Only if the client also asked something else in their last messages (address, price...): your answer to it, in the client's language. Do not mention the booking or the time here",
+        ),
     }),
     execute: (input) => {
       const run = chain.then(async () => {
@@ -193,7 +213,8 @@ export function buildSheetsTool(ctx: { tenantId: string; conversationId?: string
         if (res.status === 'booked') {
           state.booked = true;
           state.lastBooking = { date: input.date, time: input.time };
-          if (ctx.conversationId) {
+          state.extraAnswer = input.answer?.trim() ?? '';
+          if (ctx.conversationId && !res.already) {
             // The row is already written: a problem with the reminders must not turn this into a failed booking.
             try {
               await scheduleBookingReminders({
@@ -241,6 +262,10 @@ Rules:
 - Tool result "booked": confirm the date and time in one short sentence.
 - Never say the client is booked unless the tool returned "booked".
 - If there are no free slots, say a manager will contact the client.`;
+}
+
+export function ownBookingPrompt(b: { date: string; time: string }): string {
+  return `\n\nThis client is ALREADY BOOKED on ${b.date} at ${b.time}. That time is theirs: it is missing from the free list only because they hold it, so never call it busy and never offer them another time. A greeting, a dot, thanks or a question is not a request to book again: answer it, and mention their time if it helps. Call book_slot only if they clearly ask to change the time.`;
 }
 
 export function sheetsUnavailablePrompt(): string {

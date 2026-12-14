@@ -3,6 +3,7 @@ import { prisma } from '../../prisma.js';
 import { appendMessage } from '../conversations/store.js';
 import { emitToTenant } from '../realtime/socketRooms.js';
 import { readSlotPeople } from '../sheets/read.js';
+import { sameClient } from '../sheets/sameClient.js';
 import { getSheetsSettings } from '../sheets/settings.js';
 import { getSession } from '../whatsapp/manager.js';
 import { sendHumanLikeText } from '../whatsapp/outbound.js';
@@ -14,14 +15,7 @@ const BEFORE_MS: Record<ReminderStage, number> = { '10h': 10 * HOUR, '1h': HOUR 
 /** A reminder later than this after its time is dropped: "in an hour" must still be true. */
 const MAX_LATE_MS = 20 * 60_000;
 
-const lastDigits = (phone: string) => phone.replace(/\D/g, '').slice(-10);
-
-/** True when the sheet row still holds the client who booked: same phone (last 10 digits) or same name. */
-export function sameClient(booking: { name: string; phone: string }, cell: { name: string; phone: string }): boolean {
-  const samePhone = lastDigits(booking.phone).length > 0 && lastDigits(booking.phone) === lastDigits(cell.phone);
-  const sameName = booking.name.trim() !== '' && booking.name.trim().toLowerCase() === cell.name.trim().toLowerCase();
-  return samePhone || sameName;
-}
+export { sameClient };
 
 /** Sends one reminder, but only if everything still holds; every skip is logged with its reason. */
 export async function sendReminder(bookingId: string, tenantId: string, stage: ReminderStage): Promise<void> {

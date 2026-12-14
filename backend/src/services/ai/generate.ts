@@ -11,12 +11,14 @@ import { getSheetsSettings } from '../sheets/settings.js';
 import { readSlots } from '../sheets/read.js';
 import { upcomingFreeSlots } from '../sheets/schedule.js';
 import { detectLang } from '../sheets/language.js';
+import { findOwnBooking } from '../sheets/ownBooking.js';
 import {
   buildSheetsTool,
   bookedReply,
   conflictReply,
   failedReply,
   needDetailsReply,
+  ownBookingPrompt,
   sheetsPromptSection,
   sheetsUnavailablePrompt,
 } from '../sheets/tool.js';
@@ -141,6 +143,8 @@ export async function generateReply(args: GenerateReplyArgs): Promise<GenerateRe
         const free = upcomingFreeSlots(await readSlots(tenant.id), new Date(), tenant.timezone, settings.daysAhead);
         sheets = buildSheetsTool({ tenantId: tenant.id, conversationId, lang });
         sheetsPrompt = sheetsPromptSection(free);
+        const own = await findOwnBooking(tenant.id, conversationId, tenant.timezone);
+        if (own) sheetsPrompt += ownBookingPrompt(own);
       } catch (err) {
         logger.error({ err, tenantId: tenant.id }, 'sheets: could not read the schedule');
         sheetsPrompt = sheetsUnavailablePrompt();
@@ -190,7 +194,8 @@ export async function generateReply(args: GenerateReplyArgs): Promise<GenerateRe
     if (sheets?.state.failed) {
       text = failedReply(lang);
     } else if (sheets?.state.booked && sheets.state.lastBooking && ownText) {
-      text = bookedReply(sheets.state.lastBooking, lang);
+      // Our confirmation replaces the model's text, so its answer to anything else the client asked comes along.
+      text = [bookedReply(sheets.state.lastBooking, lang), sheets.state.extraAnswer].filter(Boolean).join('\n\n');
     } else if (sheets?.state.missingDetails && !sheets.state.booked && !sheets.state.conflict && ownText) {
       text = needDetailsReply(lang);
     } else if (sheets?.state.conflict && !sheets.state.booked) {
