@@ -1,6 +1,7 @@
 import { prisma } from '../../prisma.js';
 import { reminderJobName, reminderQueue } from '../../queues/index.js';
 import type { Lang } from '../sheets/language.js';
+import { lastDigits } from '../sheets/sameClient.js';
 import { getSheetsSettings } from '../sheets/settings.js';
 import { appointmentInstant, reminderDelays } from './time.js';
 
@@ -21,6 +22,12 @@ export async function scheduleBookingReminders(args: {
   const { tenantId, conversationId, date, time, name, phone, lang } = args;
   const conversation = await prisma.conversation.findFirst({ where: { id: conversationId, tenantId } });
   if (!conversation) return;
+
+  // A new booking replaces the same client's earlier one (as in the sheet). Left in place, the old row would send
+  // its own reminders, twice over when the client returns to the same time. Its queued jobs then find no booking.
+  const earlier = await prisma.booking.findMany({ where: { tenantId, conversationId } });
+  const replaced = earlier.filter((b) => lastDigits(b.phone) === lastDigits(phone)).map((b) => b.id);
+  if (replaced.length) await prisma.booking.deleteMany({ where: { tenantId, id: { in: replaced } } });
 
   const booking = await prisma.booking.create({
     data: { tenantId, conversationId, jid: conversation.contactIdentifier, date, time, name, phone, lang },

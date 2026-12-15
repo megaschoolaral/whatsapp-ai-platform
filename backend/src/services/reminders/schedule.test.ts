@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   findConversation: vi.fn(),
   createBooking: vi.fn(),
+  findBookings: vi.fn(),
+  deleteBookings: vi.fn(),
   getSheetsSettings: vi.fn(),
   add: vi.fn(),
   tz: vi.fn(),
@@ -11,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../prisma.js', () => ({
   prisma: {
     conversation: { findFirst: mocks.findConversation },
-    booking: { create: mocks.createBooking },
+    booking: { create: mocks.createBooking, findMany: mocks.findBookings, deleteMany: mocks.deleteBookings },
     tenant: { findUnique: mocks.tz },
   },
 }));
@@ -38,6 +40,7 @@ beforeEach(() => {
   mocks.findConversation.mockResolvedValue({ id: 'c1', contactIdentifier: '123@lid' });
   mocks.tz.mockResolvedValue({ timezone: 'Asia/Almaty' });
   mocks.createBooking.mockResolvedValue({ id: 'b1' });
+  mocks.findBookings.mockResolvedValue([]);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -91,5 +94,22 @@ describe('scheduleBookingReminders', () => {
     expect(mocks.findConversation).toHaveBeenCalledWith({ where: { id: 'c1', tenantId: 't1' } });
     expect(mocks.createBooking).not.toHaveBeenCalled();
     expect(mocks.add).not.toHaveBeenCalled();
+  });
+
+  // A queued job of a removed booking finds nothing and sends nothing, so one visit gets one reminder per stage.
+  it("removes the same client's earlier bookings of this chat, keeping other people's", async () => {
+    mocks.findBookings.mockResolvedValue([
+      { id: 'old-same', phone: '+7 707 111 22 33' },
+      { id: 'relative', phone: '87029998877' },
+    ]);
+    await scheduleBookingReminders({ ...args, ...at(20) });
+    expect(mocks.findBookings).toHaveBeenCalledWith({ where: { tenantId: 't1', conversationId: 'c1' } });
+    expect(mocks.deleteBookings).toHaveBeenCalledWith({ where: { tenantId: 't1', id: { in: ['old-same'] } } });
+    expect(mocks.deleteBookings.mock.invocationCallOrder[0]).toBeLessThan(mocks.createBooking.mock.invocationCallOrder[0]!);
+  });
+
+  it('deletes nothing for a first booking', async () => {
+    await scheduleBookingReminders({ ...args, ...at(20) });
+    expect(mocks.deleteBookings).not.toHaveBeenCalled();
   });
 });
