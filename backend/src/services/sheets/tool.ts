@@ -214,7 +214,7 @@ export function buildSheetsTool(ctx: { tenantId: string; conversationId?: string
           state.booked = true;
           state.lastBooking = { date: input.date, time: input.time };
           state.extraAnswer = input.answer?.trim() ?? '';
-          if (ctx.conversationId && !res.already) {
+          if (ctx.conversationId) {
             // The row is already written: a problem with the reminders must not turn this into a failed booking.
             try {
               await scheduleBookingReminders({

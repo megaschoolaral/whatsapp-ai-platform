@@ -95,11 +95,11 @@ describe('asking again for the slot the client already holds', () => {
     expect(mocks.batchClear).not.toHaveBeenCalled();
   });
 
-  it('does not queue the reminders a second time', async () => {
+  it('still records the booking, so the chat is known as booked (schedule skips an identical one)', async () => {
     held();
     const { tool } = buildSheetsTool({ tenantId: 't1', conversationId: 'c1' });
     await tool.execute!({ date: D, time: T, name: 'Асель', phone: '+7 707 430 4061' }, execOpts);
-    expect(mocks.schedule).not.toHaveBeenCalled();
+    expect(mocks.schedule).toHaveBeenCalledTimes(1);
   });
 
   it("stays busy when the row holds another client's phone", async () => {

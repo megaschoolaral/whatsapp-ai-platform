@@ -108,6 +108,15 @@ describe('scheduleBookingReminders', () => {
     expect(mocks.deleteBookings.mock.invocationCallOrder[0]).toBeLessThan(mocks.createBooking.mock.invocationCallOrder[0]!);
   });
 
+  it('keeps the existing booking and queues nothing again when the same client confirms the same time', async () => {
+    const when = at(20);
+    mocks.findBookings.mockResolvedValue([{ id: 'old', phone: args.phone, ...when }]);
+    await scheduleBookingReminders({ ...args, ...when });
+    expect(mocks.createBooking).not.toHaveBeenCalled();
+    expect(mocks.deleteBookings).not.toHaveBeenCalled();
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+
   it('deletes nothing for a first booking', async () => {
     await scheduleBookingReminders({ ...args, ...at(20) });
     expect(mocks.deleteBookings).not.toHaveBeenCalled();

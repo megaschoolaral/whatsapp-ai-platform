@@ -28,6 +28,13 @@ interface Message {
   createdAt: string;
 }
 
+const SENDER_LABELS: Record<string, string> = {
+  ai: 'AI',
+  customer: 'клиент',
+  system_followup: 'follow-up',
+  system_reminder: 'напоминание',
+};
+
 const STATUS_LABEL: Record<Conversation['status'], string> = {
   awaiting_human: 'нужен оператор',
   human_active: 'оператор',
@@ -284,7 +291,7 @@ export function InboxPage() {
                 >
                   <div>{m.transcribedText ?? m.content ?? `[${m.mediaType ?? 'media'}]`}</div>
                   <div className="text-[10px] text-slate-500 mt-1">
-                    {m.sentBy === 'ai' ? 'AI' : m.sentBy === 'customer' ? 'клиент' : 'оператор'} ·{' '}
+                    {SENDER_LABELS[m.sentBy] ?? 'оператор'} ·{' '}
                     {new Date(m.createdAt).toLocaleTimeString('ru-RU', {
                       hour: '2-digit',
                       minute: '2-digit',
